@@ -1,10 +1,11 @@
 using UnityEngine;
+using System.Collections;
 
 public class PlayerController : MonoBehaviour
 {
     [Header("Movement Stats")]
-    public float moveSpeed = 5f;      // Reduced speed
-    public float jumpForce = 8f;      // Reduced jump force
+    public float moveSpeed = 5f;
+    public float jumpForce = 8f;
     public float climbSpeed = 4f;
 
     [Header("Custom Controls")]
@@ -14,7 +15,7 @@ public class PlayerController : MonoBehaviour
     public KeyCode moveDownKey = KeyCode.S;
     public KeyCode jumpKey = KeyCode.Space;
     public KeyCode punchKey = KeyCode.E;
-    public KeyCode attackKey = KeyCode.Mouse0; // Left Click
+    public KeyCode attackKey = KeyCode.Mouse0;
 
     [Header("Detection")]
     public Transform groundCheck;
@@ -25,9 +26,9 @@ public class PlayerController : MonoBehaviour
     private Animator anim;
     private bool isGrounded;
     private bool isClimbing;
-    private int jumpCount = 0;
     private float defaultGravity;
     private Vector3 startPosition;
+    private bool isResetting = false;
 
     void Start()
     {
@@ -36,51 +37,100 @@ public class PlayerController : MonoBehaviour
         defaultGravity = rb.gravityScale;
         startPosition = transform.position;
 
-        // FIX FOR ROLLING: This stops the physics engine from rotating the sprite
-        rb.freezeRotation = true; 
+        rb.freezeRotation = true;
     }
-    
 
     void Update()
     {
+        if (isResetting) return;
+
         HandleMovement();
         HandleJump();
         HandleClimbing();
         HandleActions();
     }
 
-     void OnCollisionEnter2D(Collision2D collision)
+    void OnCollisionEnter2D(Collision2D collision)
     {
-        if (collision.gameObject.CompareTag("Trap"))
+        if (!isResetting && collision.gameObject.CompareTag("Trap"))
         {
-            ResetPlayer();
+            StartCoroutine(ResetPlayer());
         }
     }
-    void OnTriggerEnter2D(Collider2D other)
-{
-    if (other.CompareTag("Trap"))
-    {
-        ResetPlayer();
-    }
-}
 
-    void ResetPlayer()
+    void OnTriggerEnter2D(Collider2D other)
     {
-        transform.position = startPosition;
+        if (!isResetting && other.CompareTag("Trap"))
+        {
+            StartCoroutine(ResetPlayer());
+        }
     }
+
+    IEnumerator ResetPlayer()
+    {
+        isResetting = true;
+
+        rb.linearVelocity = Vector2.zero;
+        rb.angularVelocity = 0f;
+        rb.gravityScale = defaultGravity;
+
+        isClimbing = false;
+        isGrounded = false;
+
+        anim.SetBool("Player_run", false);
+        anim.SetBool("Player_climb", false);
+        anim.SetBool("isGrounded", true);
+        anim.SetFloat("yVelocity", 0f);
+
+        TrapTrigger[] allTraps = FindObjectsOfType<TrapTrigger>();
+        foreach (TrapTrigger trap in allTraps)
+        {
+            trap.ResetTrap();
+        }
+
+        dropPlatformer[] allDropPlatforms = FindObjectsOfType<dropPlatformer>();
+        foreach (dropPlatformer trap in allDropPlatforms)
+        {
+            trap.ResetTrap();
+        }
+
+        SurpriseTrap[] allHiddenTraps = FindObjectsOfType<SurpriseTrap>();
+        foreach (SurpriseTrap trap in allHiddenTraps)
+        {
+            trap.ResetTrap();
+        }
+
+        Collider2D playerCollider = GetComponent<Collider2D>();
+        if (playerCollider != null)
+            playerCollider.enabled = false;
+
+        transform.position = startPosition;
+
+        yield return null;
+
+        if (playerCollider != null)
+            playerCollider.enabled = true;
+
+        rb.linearVelocity = Vector2.zero;
+        rb.angularVelocity = 0f;
+        rb.gravityScale = defaultGravity;
+
+        isResetting = false;
+    }
+
     void HandleMovement()
     {
-        float xVelocity = 0;
+        float xVelocity = 0f;
 
         if (Input.GetKey(moveLeftKey))
         {
             xVelocity = -moveSpeed;
-            transform.localScale = new Vector3(-1, 1, 1); // Flip Left
+            transform.localScale = new Vector3(-1, 1, 1);
         }
         else if (Input.GetKey(moveRightKey))
         {
             xVelocity = moveSpeed;
-            transform.localScale = new Vector3(1, 1, 1); // Flip Right
+            transform.localScale = new Vector3(1, 1, 1);
         }
 
         rb.linearVelocity = new Vector2(xVelocity, rb.linearVelocity.y);
@@ -88,52 +138,34 @@ public class PlayerController : MonoBehaviour
     }
 
     void HandleJump()
-{
-    // 1. Check if we are touching the ground
-    isGrounded = Physics2D.OverlapCircle(groundCheck.position, 0.2f, groundLayer);
-    
-    // Update animations
-    anim.SetBool("isGrounded", isGrounded);
-    anim.SetFloat("yVelocity", rb.linearVelocity.y);
-
-    // 2. Reset jump count when grounded
-    if (isGrounded && rb.linearVelocity.y <= 0.1f) 
     {
-        jumpCount = 0;
-    }
+        isGrounded = Physics2D.OverlapCircle(groundCheck.position, 0.2f, groundLayer);
 
-    // 3. Jump Trigger
-    if (Input.GetKeyDown(jumpKey))
-    {
-        // Check if grounded OR if we still have jumps left (e.g., jumpCount < 2 for double jump)
-        if (isGrounded || jumpCount < 150) 
+        anim.SetBool("isGrounded", isGrounded);
+        anim.SetFloat("yVelocity", rb.linearVelocity.y);
+
+        if (Input.GetKeyDown(jumpKey) && isGrounded)
         {
-            // Apply jump force
             rb.linearVelocity = new Vector2(rb.linearVelocity.x, jumpForce);
-            
-            // Trigger correct animation
-            if (isGrounded)
-                anim.SetTrigger("Player_jump");
-            else
-                anim.SetTrigger("Player_doublejump");
-
-            jumpCount++;
+            anim.SetTrigger("Player_jump");
         }
     }
-}
 
     void HandleClimbing()
     {
         isClimbing = rb.IsTouchingLayers(ladderLayer);
-        
+
         if (isClimbing)
         {
-            float vVelocity = 0;
-            if (Input.GetKey(moveUpKey)) vVelocity = climbSpeed;
-            else if (Input.GetKey(moveDownKey)) vVelocity = -climbSpeed;
+            float vVelocity = 0f;
+
+            if (Input.GetKey(moveUpKey))
+                vVelocity = climbSpeed;
+            else if (Input.GetKey(moveDownKey))
+                vVelocity = -climbSpeed;
 
             rb.linearVelocity = new Vector2(rb.linearVelocity.x, vVelocity);
-            rb.gravityScale = 0;
+            rb.gravityScale = 0f;
             anim.SetBool("Player_climb", true);
         }
         else
@@ -145,18 +177,19 @@ public class PlayerController : MonoBehaviour
 
     void HandleActions()
     {
-        // Primary Attack
         if (Input.GetKeyDown(attackKey))
         {
             int attackNum = Random.Range(1, 4);
+
             if (Mathf.Abs(rb.linearVelocity.x) > 0.1f)
                 anim.SetTrigger("Player_run_attack");
             else
                 anim.SetTrigger("Player_attack" + attackNum);
         }
 
-        // Punch Action
         if (Input.GetKeyDown(punchKey))
+        {
             anim.SetTrigger("Player_punch");
+        }
     }
 }
